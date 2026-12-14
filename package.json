@@ -1,0 +1,16 @@
+{
+  "name": "suranaree-campus-3d",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "แผนที่ 3D วิทยาลัยเทคนิคสุรนารี เดินสำรวจได้",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs && esbuild --servedir=. --serve=127.0.0.1:5173",
+    "test": "node --test tests/"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.187.0"
+  }
+}

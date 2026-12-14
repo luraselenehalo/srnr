@@ -1,0 +1,9 @@
+node_modules/
+dist/
+
+# local editor/tool settings
+.claude/
+
+# Reference pictures stay on the author's machine: the satellite crops are third-party imagery
+# and the site plan belongs to the college. reference/trace.json (our own tracing) is kept.
+reference/*.jpg
