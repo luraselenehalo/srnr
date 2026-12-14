@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BOUNDS, BUILDINGS, ROADS, AREAS, TREES, SPAWN, openPosts, LEGEND, COURTS, LANDMARKS } from '../src/data/campus.js';
+import { BOUNDS, BUILDINGS, ROADS, AREAS, TREES, SPAWN, openPosts, LEGEND, COURTS, LANDMARKS, wallDistance, CROWN_REACH } from '../src/data/campus.js';
 import { COLLIDERS, buildingAt } from '../src/data/colliders.js';
 import { INTERIORS, WALL_T } from '../src/data/interiors.js';
 import { PROPS } from '../src/data/props.js';
@@ -16,9 +16,9 @@ function distToSeg(p, a, b) {
   return Math.hypot(p.x - (a.x + t * dx), p.z - (a.z + t * dz));
 }
 
-test('31 buildings with unique ids 1..31', () => {
-  assert.equal(BUILDINGS.length, 31);
-  assert.deepEqual(BUILDINGS.map(b => b.id).sort((a, b) => a - b), Array.from({ length: 31 }, (_, i) => i + 1));
+test('32 buildings with unique ids 1..32', () => {
+  assert.equal(BUILDINGS.length, 32);
+  assert.deepEqual(BUILDINGS.map(b => b.id).sort((a, b) => a - b), Array.from({ length: 32 }, (_, i) => i + 1));
 });
 
 test('every building is inside the campus boundary and has sane size', () => {
@@ -181,4 +181,21 @@ test('props: inside the fence, finite, and nothing parked on a road', () => {
     const c = { x: (s.x0 + s.x1) / 2, z: (s.z0 + s.z1) / 2 };
     for (const r of ROADS) for (let i = 0; i + 1 < r.pts.length; i++) assert.ok(distToSeg(c, r.pts[i], r.pts[i + 1]) > r.width / 2, 'solid prop on a road');
   }
+});
+
+test('no tree crown reaches through the wall of a building', () => {
+  for (const t of TREES) {
+    const room = wallDistance(t);
+    assert.ok(t.r * CROWN_REACH <= room, `tree at ${t.x.toFixed(1)},${t.z.toFixed(1)} spreads ${(t.r * CROWN_REACH).toFixed(1)} m, wall is ${room.toFixed(1)} m away`);
+    assert.ok(t.r > 1, 'still looks like a tree');
+  }
+});
+
+test('the building the founder pointed out stands north of plan no. 3 and can be entered', () => {
+  const b = BUILDINGS.find(b => b.id === 32), b3 = BUILDINGS.find(b => b.no === 3);
+  assert.ok(b && !b.open && b.estimated);
+  assert.ok(b.no == null, 'it is not on the college plan, so it carries no plan number');
+  assert.ok(b.rect.z1 < b3.rect.z0, 'north of plan no. 3');
+  assert.ok(b.rect.x0 < b3.rect.x1 && b.rect.x1 > b3.rect.x0, 'in line with it');
+  assert.equal(buildingAt({ x: b.rect.cx, z: b.rect.cz })?.id, 32);
 });

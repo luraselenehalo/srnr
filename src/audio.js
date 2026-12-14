@@ -73,6 +73,8 @@ export function createAudio() {
   if (supported) {
     const wake = () => { start(); if (ctx && ctx.state === 'suspended' && on) ctx.resume(); };
     window.addEventListener('pointerdown', wake);
+    window.addEventListener('pointerup', wake); // phones only allow sound from the end of a touch
+    window.addEventListener('click', wake);
     window.addEventListener('keydown', wake);
   }
 

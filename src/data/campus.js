@@ -83,6 +83,10 @@ export const BUILDINGS = [
   building(29, [1336, 1136, 1364, 1159], 15,                                       { height: 3, roofColor: ROOF.white, style: 'house' }),
   building(30, [1361, 1058, 1414, 1103], { plan: 'งานอาคารสถานที่' },               { height: 3.4, roofColor: ROOF.cream, style: 'house' }),
   building(31, [735, 1066, 757, 1108],   15,                                       { height: 3, roofColor: ROOF.brown, style: 'house' }),
+  // Pointed out by the founder (2026-12-14) with a Google Maps view: a long red-roofed building north of plan
+  // no. 3, across a paved yard. It is newer than the satellite picture the rest was traced from (which shows
+  // trees and a bus shelter there), so its outline is carried over from that view by matching nearby roofs.
+  building(32, [749, 614, 936, 677],     { other: 'อาคารหลังใหม่ (ไม่มีในแผนผัง)' },   { height: 7.5, roofColor: ROOF.pink, style: 'shop', use: 'workshop', doorSide: 's' }),
 ];
 
 const line = (...pts) => pts.map(([px, py]) => pxToM(px, py));
@@ -213,6 +217,20 @@ function distToSeg(p, a, b) {
   return Math.hypot(p.x - (a.x + t * dx), p.z - (a.z + t * dz));
 }
 
+// How far a tree's foliage spreads from its trunk, as a multiple of its radius r (the drawing in world.js
+// adds a second, offset ball to the main one).
+export const CROWN_REACH = 1.13;
+// Metres from a point to the nearest walled building.
+export function wallDistance(p) {
+  let best = Infinity;
+  for (const b of BUILDINGS) {
+    if (b.open) continue;
+    const dx = Math.max(b.rect.x0 - p.x, 0, p.x - b.rect.x1), dz = Math.max(b.rect.z0 - p.z, 0, p.z - b.rect.z1);
+    best = Math.min(best, Math.hypot(dx, dz));
+  }
+  return best;
+}
+
 function treeAllowed(p) {
   const pad = (r, m) => p.x > r.x0 - m && p.x < r.x1 + m && p.z > r.z0 - m && p.z < r.z1 + m;
   for (const b of BUILDINGS) {
@@ -237,7 +255,9 @@ function makeTrees() {
     if (!treeAllowed(p)) return;
     for (const t of trees) if (Math.abs(t.x - x) < 3 && Math.abs(t.z - z) < 3 && Math.hypot(t.x - x, t.z - z) < 3) return;
     const h = (6 + rnd() * 6) * big;
-    trees.push({ x, z, h, r: h * (0.32 + rnd() * 0.12), tint: rnd(), inside });
+    // Buildings are hollow, so a crown may not reach through a wall: beside a building it is kept narrower.
+    const r = Math.min(h * (0.32 + rnd() * 0.12), (wallDistance(p) - 0.3) / CROWN_REACH);
+    trees.push({ x, z, h, r, tint: rnd(), inside });
   };
   const scatterPx = (x0, y0, x1, y1, count) => {
     const r = rectPxToM(x0, y0, x1, y1);

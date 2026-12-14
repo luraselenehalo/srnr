@@ -6,6 +6,7 @@ import { createControls } from './controls.js';
 import { createHud } from './hud.js';
 import { createLife } from './life.js';
 import { createAudio } from './audio.js';
+import { createTouch } from './touch.js';
 
 function showFatal(message) {
   const el = document.getElementById('fatal');
@@ -22,7 +23,9 @@ function start() {
     showFatal('เบราว์เซอร์นี้เปิดกราฟิก 3D (WebGL) ไม่ได้ ลองเปิดด้วย Chrome, Edge หรือ Firefox รุ่นใหม่ หรือเปิดการเร่งความเร็วด้วยฮาร์ดแวร์ในการตั้งค่าเบราว์เซอร์');
     return;
   }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  // Phones and tablets have sharp screens but modest graphics chips: draw fewer pixels there.
+  const handheld = !!window.matchMedia?.('(pointer: coarse)').matches;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, handheld ? 1.5 : 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -37,7 +40,7 @@ function start() {
   const sun = new THREE.DirectionalLight(0xfff0d2, 2.6);
   sun.position.set(-230, 330, 190);          // afternoon sun from the south-west
   sun.castShadow = true;
-  sun.shadow.mapSize.set(4096, 4096);
+  sun.shadow.mapSize.set(handheld ? 2048 : 4096, handheld ? 2048 : 4096);
   Object.assign(sun.shadow.camera, { left: -300, right: 300, top: 300, bottom: -300, near: 50, far: 900 });
   sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.35;
   scene.add(sun, sun.target);
@@ -48,7 +51,8 @@ function start() {
 
   const camera = new THREE.PerspectiveCamera(62, 1, 2, 5000);
   let hud;
-  const controls = createControls({ camera, dom: canvas, colliders: COLLIDERS, onMode: m => hud?.setMode(m) });
+  let touch;
+  const controls = createControls({ camera, dom: canvas, colliders: COLLIDERS, onMode: m => { hud?.setMode(m); touch?.setMode(m); } });
   hud = createHud({
     onToggleMode: () => (controls.mode === 'walk' ? controls.toOrbit() : controls.toWalk()),
     onTime: () => hud.setTime(life.nextTime().label),
@@ -57,6 +61,7 @@ function start() {
   hud.setMode(controls.mode);
   hud.setTime(life.time.label);
   hud.setSound(audio.on);
+  touch = createTouch({ controls, onTouchDevice: () => hud.setTouch(true) });
 
   let w = 0, h = 0;
   function resize() {
@@ -104,7 +109,7 @@ function start() {
     tick: (seconds = 1, dt = 1 / 60) => { for (let t = 0; t < seconds; t += dt) frame(dt); return controls.state(); },
     buildings: BUILDINGS.map(b => ({ id: b.id, no: b.no, label: b.label, door: b.door, ...b.rect })),
     time: i => life.setTime(i).key,
-    info: () => ({ parts: world.partCount, people: life.peopleCount, time: life.time.key, sound: audio.on, boxes: COLLIDERS.boxes.length }),
+    info: () => ({ parts: world.partCount, people: life.peopleCount, time: life.time.key, sound: audio.on, boxes: COLLIDERS.boxes.length, touch: touch.enabled, handheld }),
     bounds: BOUNDS,
   };
 }

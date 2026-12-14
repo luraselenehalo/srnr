@@ -8,12 +8,18 @@ const HINTS = {
   orbit: 'ลากเมาส์เพื่อหมุน · ล้อเมาส์ซูม · คลิกขวาลากเพื่อเลื่อน · <b>คลิกที่พื้นเพื่อลงไปเดินตรงนั้น</b>',
   walk: '<b>W A S D</b> เดิน · <b>Shift</b> วิ่ง · ลากเมาส์หันมอง หรือคลิกเพื่อล็อกเมาส์ · เดินเข้าประตูอาคารได้ · <b>F</b> ขึ้นมุมสูง · <b>M</b> แผนที่',
 };
+// On a touch screen the walking hint is not shown: the joystick and the run button are on screen instead.
+const TOUCH_HINTS = {
+  orbit: 'ลากนิ้วเพื่อหมุน · สองนิ้วถ่างหรือหุบเพื่อซูม · สองนิ้วลากเพื่อเลื่อน · <b>แตะที่พื้นเพื่อลงไปเดินตรงนั้น</b>',
+  walk: 'จอยซ้ายเดิน · ลากนิ้วบนจอเพื่อหันมอง',
+};
 
 export function createHud({ onToggleMode, onTime, onSound }) {
   const $ = id => document.getElementById(id);
   const labelLayer = $('labels'), btn = $('btn-mode'), hint = $('hint'), mapCanvas = $('minimap'), mapBox = $('map-box');
   const btnTime = $('btn-time'), btnSound = $('btn-sound'), place = $('place');
-  let mode = 'orbit';
+  let mode = 'orbit', touch = false, timeLabel = '', soundOn = true;
+  const key = k => (touch ? '' : ` (${k})`); // keyboard shortcuts are only named where there is a keyboard
 
   // ---- labels ----
   const labels = BUILDINGS.map(b => {
@@ -141,8 +147,14 @@ export function createHud({ onToggleMode, onTime, onSound }) {
   function setMode(next) {
     mode = next;
     document.body.dataset.mode = next;
-    btn.textContent = next === 'walk' ? '↑ ขึ้นมุมสูง (F)' : '↓ ลงไปเดิน (F)';
-    hint.innerHTML = HINTS[next];
+    btn.textContent = (next === 'walk' ? '↑ ขึ้นมุมสูง' : '↓ ลงไปเดิน') + key('F');
+    hint.innerHTML = (touch ? TOUCH_HINTS : HINTS)[next];
+  }
+  function setTime(label) { timeLabel = label; btnTime.textContent = `เวลา: ${label}${key('T')}`; }
+  function setSound(on) {
+    soundOn = on;
+    btnSound.textContent = `เสียง: ${on ? 'เปิด' : 'ปิด'}${key('V')}`;
+    btnSound.setAttribute('aria-pressed', String(on));
   }
 
   btn.addEventListener('click', () => { btn.blur(); onToggleMode(); });
@@ -165,8 +177,9 @@ export function createHud({ onToggleMode, onTime, onSound }) {
 
   return {
     setMode,
-    setTime(label) { btnTime.textContent = `เวลา: ${label} (T)`; },
-    setSound(on) { btnSound.textContent = `เสียง: ${on ? 'เปิด' : 'ปิด'} (V)`; btnSound.setAttribute('aria-pressed', String(on)); },
+    setTime, setSound,
+    // a finger is in use: reword the hints and drop the key names from the buttons
+    setTouch(on) { touch = !!on; setMode(mode); setTime(timeLabel); setSound(soundOn); },
     // here: the building the visitor is standing in, or null
     update(camera, state, w, h, here) {
       updateLabels(camera, w, h, here);

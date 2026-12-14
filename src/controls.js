@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { resolveMove, nearestFree } from './collision.js';
 import { SPAWN } from './data/campus.js';
+import { pinchMeasure, pinchStep } from './touchmath.js';
 
 export const EYE = 1.6, RADIUS = 0.4, WALK_SPEED = 2.2, RUN_SPEED = 6;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -12,7 +13,11 @@ export function createControls({ camera, dom, colliders, onMode }) {
   const player = { x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw, pitch: 0 };
   const keys = new Set();
   let mode = 'orbit', glide = null, walked = 0;
-  const drag = { on: false, button: 0, x: 0, y: 0, moved: 0 };
+  const drag = { on: false, id: -1, touch: false, button: 0, x: 0, y: 0, moved: 0 };
+  const fingers = new Map(); // fingers resting on the map itself: pointerId → { x, y }
+  let pinch = null;          // last two-finger measurement while two fingers are down
+  const stick = { f: 0, s: 0 }; // on-screen joystick, each within -1..1
+  let runHeld = false;          // on-screen run button
   const ray = new THREE.Raycaster(), ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   const tmp = new THREE.Vector3(), euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
@@ -40,7 +45,7 @@ export function createControls({ camera, dom, colliders, onMode }) {
     const toPos = new THREE.Vector3(), toQuat = new THREE.Quaternion();
     (target === 'walk' ? walkPose : orbitPose)(toPos, toQuat);
     glide = { t: 0, dur: 1.6, fromPos: camera.position.clone(), fromQuat: camera.quaternion.clone(), toPos, toQuat, target };
-    keys.clear();
+    keys.clear(); stick.f = stick.s = 0;
     if (target === 'orbit') { camera.near = 2; camera.updateProjectionMatrix(); }
   }
 
@@ -71,18 +76,45 @@ export function createControls({ camera, dom, colliders, onMode }) {
   }
 
   // ---- pointer ----
+  const twoFingers = () => { const [a, b] = [...fingers.values()]; return pinchMeasure(a, b); };
   dom.addEventListener('pointerdown', e => {
-    drag.on = true; drag.button = e.button; drag.x = e.clientX; drag.y = e.clientY; drag.moved = 0;
     try { dom.setPointerCapture(e.pointerId); } catch { /* not capturable while pointer-locked */ }
+    if (e.pointerType === 'touch') {
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (fingers.size >= 2) {
+        // a second finger turns the gesture into zoom-and-slide; it is never a tap
+        pinch = twoFingers(); drag.moved = Infinity;
+        return;
+      }
+    }
+    drag.on = true; drag.id = e.pointerId; drag.touch = e.pointerType === 'touch';
+    drag.button = e.button; drag.x = e.clientX; drag.y = e.clientY; drag.moved = 0;
   });
   dom.addEventListener('pointermove', e => {
+    const finger = fingers.get(e.pointerId);
+    if (finger) {
+      finger.x = e.clientX; finger.y = e.clientY;
+      if (fingers.size >= 2) {
+        if (e.pointerId === drag.id) { drag.x = e.clientX; drag.y = e.clientY; } // no jump when one finger lifts
+        if (!pinch || glide || mode !== 'orbit') return;
+        const now = twoFingers(), step = pinchStep(pinch, now);
+        pinch = now;
+        orbit.dist = clamp(orbit.dist * step.zoom, 35, 800);
+        const k = orbit.dist * 0.0016, c = Math.cos(orbit.az), s = Math.sin(orbit.az);
+        orbit.x = clamp(orbit.x - (step.dx * c + step.dy * s) * k, -260, 260);
+        orbit.z = clamp(orbit.z - (-step.dx * s + step.dy * c) * k, -300, 300);
+        return;
+      }
+    }
     if (glide) return;
+    if (drag.on && !locked() && e.pointerId !== drag.id) return;
     const dx = locked() ? e.movementX : e.clientX - drag.x, dy = locked() ? e.movementY : e.clientY - drag.y;
     if (!locked()) { drag.x = e.clientX; drag.y = e.clientY; }
     if (mode === 'walk') {
       if (!locked() && !drag.on) return;
       drag.moved += Math.abs(dx) + Math.abs(dy);
-      player.yaw -= dx * 0.0028; player.pitch = clamp(player.pitch - dy * 0.0028, -1.35, 1.35);
+      const turn = drag.touch ? 0.0048 : 0.0028; // a thumb travels less far than a mouse
+      player.yaw -= dx * turn; player.pitch = clamp(player.pitch - dy * turn, -1.35, 1.35);
       return;
     }
     if (!drag.on) return;
@@ -97,13 +129,15 @@ export function createControls({ camera, dom, colliders, onMode }) {
     }
   });
   const endDrag = e => {
-    if (!drag.on) return;
+    if (fingers.delete(e.pointerId) && fingers.size < 2) pinch = null;
+    if (!drag.on || (e.pointerId !== drag.id && !locked())) return;
     drag.on = false;
-    if (glide || e.type !== 'pointerup' || drag.moved > 6 || drag.button !== 0) return;
+    // a fingertip wobbles more than a mouse, so a tap is allowed a little more travel
+    if (glide || e.type !== 'pointerup' || drag.moved > (drag.touch ? 14 : 6) || drag.button !== 0) return;
     if (mode === 'orbit') {
       const p = groundPoint(e.clientX, e.clientY);
       if (p && Math.abs(p.x) < 400 && Math.abs(p.z) < 400) toWalk(p);
-    } else if (!locked()) {
+    } else if (!locked() && !drag.touch) {
       // mouse-look without holding the button; browsers may refuse, drag-to-look keeps working
       try { dom.requestPointerLock()?.catch?.(() => {}); } catch { /* unsupported */ }
     }
@@ -125,7 +159,7 @@ export function createControls({ camera, dom, colliders, onMode }) {
     if (e.code === 'Enter' && mode === 'orbit') toWalk();
   });
   window.addEventListener('keyup', e => keys.delete(e.code));
-  window.addEventListener('blur', () => { keys.clear(); drag.on = false; });
+  window.addEventListener('blur', () => { keys.clear(); drag.on = false; fingers.clear(); pinch = null; stick.f = stick.s = 0; });
   document.addEventListener('visibilitychange', () => { if (document.hidden) keys.clear(); });
 
   function update(rawDt) {
@@ -141,11 +175,13 @@ export function createControls({ camera, dom, colliders, onMode }) {
     }
     if (mode === 'orbit') { orbitPose(camera.position, camera.quaternion); return; }
 
-    const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
-    const s = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+    let f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+    let s = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+    let amount = 1; // keys are all-or-nothing; the joystick can also walk slowly
+    if (!f && !s) { f = stick.f; s = stick.s; amount = Math.min(1, Math.hypot(f, s)); }
     if (f || s) {
-      const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN_SPEED : WALK_SPEED;
-      const k = (speed * dt) / Math.hypot(f, s), sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
+      const speed = runHeld || keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN_SPEED : WALK_SPEED;
+      const k = (speed * amount * dt) / Math.hypot(f, s), sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
       const before = { x: player.x, z: player.z };
       const p = resolveMove(player, { x: (-sin * f + cos * s) * k, z: (-cos * f - sin * s) * k }, RADIUS, colliders);
       player.x = p.x; player.z = p.z;
@@ -160,9 +196,12 @@ export function createControls({ camera, dom, colliders, onMode }) {
 
   return {
     update, toWalk, toOrbit,
+    // on-screen joystick and run button (touch.js)
+    setStick(f, s) { stick.f = mode === 'walk' && !glide ? f : 0; stick.s = mode === 'walk' && !glide ? s : 0; },
+    setRun(on) { runHeld = !!on; },
     get mode() { return mode; },
     get busy() { return !!glide; },
-    state: () => ({ mode, gliding: !!glide, locked: locked(), walked, player: { ...player }, orbit: { ...orbit } }),
+    state: () => ({ mode, gliding: !!glide, locked: locked(), walked, running: runHeld, stick: { ...stick }, player: { ...player }, orbit: { ...orbit } }),
     // --- debug / test helpers ---
     setPlayer(x, z, yawDeg = 0, pitchDeg = 0) {
       const p = nearestFree({ x, z }, RADIUS, colliders);
